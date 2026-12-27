@@ -13,7 +13,11 @@ export interface AuthRequest extends Request {
     user?: AuthTokenPayload;
 }
 
-const JWT_SECRET = process.env.JWT_SECRET || 'mirro-development-secret-key';
+const JWT_SECRET = process.env.JWT_SECRET;
+
+if (!JWT_SECRET) {
+    throw new Error('JWT_SECRET environment variable is required');
+}
 
 // Authentication middleware
 export const authenticateToken = (
@@ -31,7 +35,7 @@ export const authenticateToken = (
             return;
         }
 
-        const token = authHeader.split(' ')[1];
+        const token = authHeader.slice(7).trim();
 
         if (!token) {
             res.status(401).json({
@@ -40,10 +44,23 @@ export const authenticateToken = (
             return;
         }
 
-        const decoded = jwt.verify(token, JWT_SECRET) as AuthTokenPayload;
+        const decoded = jwt.verify(
+            token,
+            JWT_SECRET
+        ) as AuthTokenPayload;
+
+        if (
+            !decoded ||
+            typeof decoded.boardId !== 'string' ||
+            !['owner', 'editor', 'commenter', 'viewer'].includes(decoded.role)
+        ) {
+            res.status(401).json({
+                message: 'Invalid token payload',
+            });
+            return;
+        }
 
         req.user = decoded;
-
         next();
     } catch {
         res.status(401).json({

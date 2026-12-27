@@ -2,54 +2,66 @@
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
+
 import db from '../database/db.js';
-import type { UserRole } from '../middleware/auth.middleware.js';
 
 const router = Router();
 
-const getJwtSecret = () =>
+const JWT_SECRET =
     process.env.JWT_SECRET || 'mirro-development-secret-key';
 
-router.post('/session', (req, res) => {
+const TOKEN_EXPIRES_IN = '7d';
+
+// Create evaluation session
+router.post('/session', async (_req, res) => {
     try {
         const boardId = randomUUID();
-        const boardName =
-            typeof req.body?.name === 'string' && req.body.name.trim()
-                ? req.body.name.trim()
-                : 'Mirro Evaluation Board';
+        const boardName = 'Evaluation Board';
 
-        // Create board in database
-        db.prepare(`
-            INSERT INTO boards (id, name)
-            VALUES (?, ?)
-        `).run(boardId, boardName);
+        // Create board in PostgreSQL
+        await db.query(
+            `INSERT INTO boards (id, name)
+       VALUES ($1, $2)`,
+            [boardId, boardName]
+        );
 
         // Generate role-based tokens
-        const roles: UserRole[] = [
-            'owner',
-            'editor',
-            'commenter',
-            'viewer',
-        ];
+        const ownerToken = jwt.sign(
+            { boardId, role: 'owner' },
+            JWT_SECRET,
+            { expiresIn: TOKEN_EXPIRES_IN }
+        );
 
-        const tokens = Object.fromEntries(
-            roles.map((role) => [
-                `${role}_token`,
-                jwt.sign(
-                    { boardId, role },
-                    getJwtSecret(),
-                    { expiresIn: '24h' }
-                ),
-            ])
+        const editorToken = jwt.sign(
+            { boardId, role: 'editor' },
+            JWT_SECRET,
+            { expiresIn: TOKEN_EXPIRES_IN }
+        );
+
+        const commenterToken = jwt.sign(
+            { boardId, role: 'commenter' },
+            JWT_SECRET,
+            { expiresIn: TOKEN_EXPIRES_IN }
+        );
+
+        const viewerToken = jwt.sign(
+            { boardId, role: 'viewer' },
+            JWT_SECRET,
+            { expiresIn: TOKEN_EXPIRES_IN }
         );
 
         res.status(201).json({
             board_id: boardId,
-            board_name: boardName,
-            ...tokens,
+            tokens: {
+                owner: ownerToken,
+                editor: editorToken,
+                commenter: commenterToken,
+                viewer: viewerToken,
+            },
+            message: 'Evaluation session created successfully',
         });
     } catch (error) {
-        console.error('Session creation failed:', error);
+        console.error('Evaluation session creation failed:', error);
 
         res.status(500).json({
             message: 'Failed to create evaluation session',

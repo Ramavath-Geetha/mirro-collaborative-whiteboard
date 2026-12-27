@@ -1,14 +1,28 @@
 
+import 'dotenv/config';
+
 import { Server } from '@hocuspocus/server';
 import jwt from 'jsonwebtoken';
 
+type UserRole = 'owner' | 'editor' | 'commenter' | 'viewer';
+
 interface AuthTokenPayload {
     boardId: string;
-    role: 'owner' | 'editor' | 'commenter' | 'viewer';
+    role: UserRole;
 }
 
-const JWT_SECRET =
-    process.env.JWT_SECRET || 'mirro-development-secret-key';
+const JWT_SECRET = process.env.JWT_SECRET;
+
+if (!JWT_SECRET) {
+    throw new Error('JWT_SECRET environment variable is required');
+}
+
+const validRoles: UserRole[] = [
+    'owner',
+    'editor',
+    'commenter',
+    'viewer',
+];
 
 const yjsServer = new Server({
     port: Number(process.env.WS_PORT || process.env.PORT || 1234),
@@ -24,16 +38,16 @@ const yjsServer = new Server({
                 JWT_SECRET
             ) as AuthTokenPayload;
 
-            if (decoded.boardId !== documentName) {
-                throw new Error('You do not have access to this board');
+            if (
+                !decoded ||
+                typeof decoded.boardId !== 'string' ||
+                !validRoles.includes(decoded.role)
+            ) {
+                throw new Error('Invalid token payload');
             }
 
-            if (
-                !['owner', 'editor', 'commenter', 'viewer'].includes(
-                    decoded.role
-                )
-            ) {
-                throw new Error('Invalid user role');
+            if (decoded.boardId !== documentName) {
+                throw new Error('You do not have access to this board');
             }
 
             connectionConfig.readOnly =
@@ -43,7 +57,8 @@ const yjsServer = new Server({
             console.log(
                 `Yjs connected: ${decoded.role} - ${documentName}`
             );
-        } catch {
+        } catch (error) {
+            console.error('WebSocket authentication failed:', error);
             throw new Error('Invalid or unauthorized token');
         }
     },

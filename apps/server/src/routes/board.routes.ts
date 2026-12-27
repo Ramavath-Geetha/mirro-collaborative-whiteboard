@@ -1,6 +1,7 @@
 
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
+
 import db from '../database/db.js';
 import {
     authenticateToken,
@@ -11,24 +12,26 @@ import {
 const router = Router();
 
 // Create a new board
-router.post('/', (req, res) => {
+router.post('/', async (req, res) => {
     try {
         const { name } = req.body;
 
-        if (!name || typeof name !== 'string' || !name.trim()) {
+        if (typeof name !== 'string' || !name.trim()) {
             res.status(400).json({ message: 'Board name is required' });
             return;
         }
 
         const boardId = randomUUID();
+        const boardName = name.trim();
 
-        db.prepare(`
-            INSERT INTO boards (id, name) VALUES (?, ?)
-        `).run(boardId, name.trim());
+        await db.query(
+            `INSERT INTO boards (id, name) VALUES ($1, $2)`,
+            [boardId, boardName]
+        );
 
         res.status(201).json({
             id: boardId,
-            name: name.trim(),
+            name: boardName,
             message: 'Board created successfully',
         });
     } catch (error) {
@@ -38,14 +41,15 @@ router.post('/', (req, res) => {
 });
 
 // Get all boards
-router.get('/', (_req, res) => {
+router.get('/', async (_req, res) => {
     try {
-        const boards = db.prepare(`
-            SELECT id, name, created_at FROM boards
-            ORDER BY created_at DESC
-        `).all();
+        const result = await db.query(
+            `SELECT id, name, created_at
+       FROM boards
+       ORDER BY created_at DESC`
+        );
 
-        res.json({ boards });
+        res.json({ boards: result.rows });
     } catch (error) {
         console.error('Fetching boards failed:', error);
         res.status(500).json({ message: 'Failed to fetch boards' });
@@ -53,42 +57,48 @@ router.get('/', (_req, res) => {
 });
 
 // GET all objects
-router.get('/:boardId/objects', authenticateToken, (req, res) => {
+router.get('/:boardId/objects', authenticateToken, async (req, res) => {
     try {
         const authReq = req as AuthRequest;
-        const { boardId } = req.params;
+        const boardId = String(req.params.boardId);
 
         if (authReq.user?.boardId !== boardId) {
-            res.status(403).json({ message: 'You do not have access to this board' });
+            res.status(403).json({
+                message: 'You do not have access to this board',
+            });
             return;
         }
 
-        const objects = db.prepare(`
-            SELECT id, board_id, type, data, created_at, updated_at
-            FROM objects WHERE board_id = ?
-            ORDER BY created_at ASC
-        `).all(boardId) as Array<{
-            id: string;
-            board_id: string;
-            type: string;
-            data: string;
-            created_at: string;
-            updated_at: string;
-        }>;
+        const result = await db.query(
+            `SELECT id, board_id, type, data, created_at, updated_at
+       FROM objects
+       WHERE board_id = $1
+       ORDER BY created_at ASC`,
+            [boardId]
+        );
 
-        res.json({
-            objects: objects.map((object) => ({
+        const objects = result.rows.map((object) => {
+            const objectData =
+                typeof object.data === 'string'
+                    ? JSON.parse(object.data)
+                    : object.data;
+
+            return {
                 id: object.id,
                 board_id: object.board_id,
                 type: object.type,
-                ...JSON.parse(object.data),
+                ...objectData,
                 created_at: object.created_at,
                 updated_at: object.updated_at,
-            })),
+            };
         });
+
+        res.json({ objects });
     } catch (error) {
         console.error('Fetching objects failed:', error);
-        res.status(500).json({ message: 'Failed to fetch board objects' });
+        res.status(500).json({
+            message: 'Failed to fetch board objects',
+        });
     }
 });
 
@@ -97,18 +107,20 @@ router.post(
     '/:boardId/objects',
     authenticateToken,
     authorizeRoles('owner', 'editor'),
-    (req, res) => {
+    async (req, res) => {
         try {
             const authReq = req as AuthRequest;
-            const { boardId } = req.params;
+            const boardId = String(req.params.boardId);
             const { type, data, ...otherFields } = req.body;
 
             if (authReq.user?.boardId !== boardId) {
-                res.status(403).json({ message: 'You do not have access to this board' });
+                res.status(403).json({
+                    message: 'You do not have access to this board',
+                });
                 return;
             }
 
-            if (!type || typeof type !== 'string') {
+            if (typeof type !== 'string' || !type.trim()) {
                 res.status(400).json({ message: 'Object type is required' });
                 return;
             }
@@ -120,10 +132,11 @@ router.post(
 
             const objectId = randomUUID();
 
-            db.prepare(`
-                INSERT INTO objects (id, board_id, type, data)
-                VALUES (?, ?, ?, ?)
-            `).run(objectId, boardId, type, JSON.stringify(objectData));
+            await db.query(
+                `INSERT INTO objects (id, board_id, type, data)
+         VALUES ($1, $2, $3, $4)`,
+                [objectId, boardId, type, JSON.stringify(objectData)]
+            );
 
             res.status(201).json({
                 id: objectId,
@@ -144,49 +157,64 @@ router.patch(
     '/:boardId/objects/:id',
     authenticateToken,
     authorizeRoles('owner', 'editor'),
-    (req, res) => {
+    async (req, res) => {
         try {
             const authReq = req as AuthRequest;
-            const { boardId, id } = req.params;
+            const boardId = String(req.params.boardId);
+            const objectId = String(req.params.id);
 
             if (authReq.user?.boardId !== boardId) {
-                res.status(403).json({ message: 'You do not have access to this board' });
+                res.status(403).json({
+                    message: 'You do not have access to this board',
+                });
                 return;
             }
 
-            const existingObject = db.prepare(`
-                SELECT id, board_id, type, data FROM objects
-                WHERE id = ? AND board_id = ?
-            `).get(id, boardId) as {
-                id: string;
-                board_id: string;
-                type: string;
-                data: string;
-            } | undefined;
+            const existingResult = await db.query(
+                `SELECT id, board_id, type, data
+         FROM objects
+         WHERE id = $1 AND board_id = $2`,
+                [objectId, boardId]
+            );
 
-            if (!existingObject) {
+            if (existingResult.rows.length === 0) {
                 res.status(404).json({ message: 'Object not found' });
                 return;
             }
 
+            const existingObject = existingResult.rows[0];
+
+            const existingData =
+                typeof existingObject.data === 'string'
+                    ? JSON.parse(existingObject.data)
+                    : existingObject.data;
+
+            const { type, data, ...otherFields } = req.body;
+
+            const changes =
+                data && typeof data === 'object' && !Array.isArray(data)
+                    ? data
+                    : otherFields;
+
             const updatedData = {
-                ...JSON.parse(existingObject.data),
-                ...req.body,
+                ...existingData,
+                ...changes,
             };
 
             const updatedType =
-                typeof req.body.type === 'string'
-                    ? req.body.type
-                    : existingObject.type;
+                typeof type === 'string' ? type : existingObject.type;
 
-            db.prepare(`
-                UPDATE objects SET type = ?, data = ?,
-                updated_at = CURRENT_TIMESTAMP
-                WHERE id = ? AND board_id = ?
-            `).run(updatedType, JSON.stringify(updatedData), id, boardId);
+            await db.query(
+                `UPDATE objects
+         SET type = $1,
+             data = $2,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $3 AND board_id = $4`,
+                [updatedType, JSON.stringify(updatedData), objectId, boardId]
+            );
 
             res.json({
-                id,
+                id: objectId,
                 board_id: boardId,
                 type: updatedType,
                 ...updatedData,
@@ -204,26 +232,34 @@ router.delete(
     '/:boardId/objects/:id',
     authenticateToken,
     authorizeRoles('owner', 'editor'),
-    (req, res) => {
+    async (req, res) => {
         try {
             const authReq = req as AuthRequest;
-            const { boardId, id } = req.params;
+            const boardId = String(req.params.boardId);
+            const objectId = String(req.params.id);
 
             if (authReq.user?.boardId !== boardId) {
-                res.status(403).json({ message: 'You do not have access to this board' });
+                res.status(403).json({
+                    message: 'You do not have access to this board',
+                });
                 return;
             }
 
-            const result = db.prepare(`
-                DELETE FROM objects WHERE id = ? AND board_id = ?
-            `).run(id, boardId);
+            const result = await db.query(
+                `DELETE FROM objects
+         WHERE id = $1 AND board_id = $2`,
+                [objectId, boardId]
+            );
 
-            if (result.changes === 0) {
+            if (result.rowCount === 0) {
                 res.status(404).json({ message: 'Object not found' });
                 return;
             }
 
-            res.json({ message: 'Object deleted successfully', id });
+            res.json({
+                message: 'Object deleted successfully',
+                id: objectId,
+            });
         } catch (error) {
             console.error('Deleting object failed:', error);
             res.status(500).json({ message: 'Failed to delete object' });
@@ -232,24 +268,27 @@ router.delete(
 );
 
 // GET comments for a board
-router.get('/:boardId/comments', authenticateToken, (req, res) => {
+router.get('/:boardId/comments', authenticateToken, async (req, res) => {
     try {
         const authReq = req as AuthRequest;
-        const { boardId } = req.params;
+        const boardId = String(req.params.boardId);
 
         if (authReq.user?.boardId !== boardId) {
-            res.status(403).json({ message: 'You do not have access to this board' });
+            res.status(403).json({
+                message: 'You do not have access to this board',
+            });
             return;
         }
 
-        const comments = db.prepare(`
-            SELECT id, board_id, object_id, author, content, created_at
-            FROM comments
-            WHERE board_id = ?
-            ORDER BY created_at ASC
-        `).all(boardId);
+        const result = await db.query(
+            `SELECT id, board_id, object_id, author, content, created_at
+       FROM comments
+       WHERE board_id = $1
+       ORDER BY created_at ASC`,
+            [boardId]
+        );
 
-        res.json({ comments });
+        res.json({ comments: result.rows });
     } catch (error) {
         console.error('Fetching comments failed:', error);
         res.status(500).json({ message: 'Failed to fetch comments' });
@@ -261,56 +300,71 @@ router.post(
     '/:boardId/comments',
     authenticateToken,
     authorizeRoles('owner', 'editor', 'commenter'),
-    (req, res) => {
+    async (req, res) => {
         try {
             const authReq = req as AuthRequest;
-            const { boardId } = req.params;
+            const boardId = String(req.params.boardId);
             const { object_id, content, author } = req.body;
 
             if (authReq.user?.boardId !== boardId) {
-                res.status(403).json({ message: 'You do not have access to this board' });
+                res.status(403).json({
+                    message: 'You do not have access to this board',
+                });
                 return;
             }
 
             if (typeof content !== 'string' || !content.trim()) {
-                res.status(400).json({ message: 'Comment content is required' });
+                res.status(400).json({
+                    message: 'Comment content is required',
+                });
                 return;
             }
 
             if (content.length > 2000) {
-                res.status(400).json({ message: 'Comment must be 2000 characters or fewer' });
+                res.status(400).json({
+                    message: 'Comment must be 2000 characters or fewer',
+                });
                 return;
             }
 
             if (object_id) {
-                const objectExists = db.prepare(`
-                    SELECT id FROM objects WHERE id = ? AND board_id = ?
-                `).get(object_id, boardId);
+                const objectResult = await db.query(
+                    `SELECT id FROM objects
+           WHERE id = $1 AND board_id = $2`,
+                    [object_id, boardId]
+                );
 
-                if (!objectExists) {
-                    res.status(404).json({ message: 'Board object not found' });
+                if (objectResult.rows.length === 0) {
+                    res.status(404).json({
+                        message: 'Board object not found',
+                    });
                     return;
                 }
             }
 
             const commentId = randomUUID();
+
             const commentAuthor =
                 typeof author === 'string' && author.trim()
                     ? author.trim()
                     : authReq.user?.role ?? 'user';
 
-            db.prepare(`
-                INSERT INTO comments (id, board_id, object_id, author, content)
-                VALUES (?, ?, ?, ?, ?)
-            `).run(commentId, boardId, object_id || null, commentAuthor, content.trim());
-
-            const comment = db.prepare(`
-                SELECT id, board_id, object_id, author, content, created_at
-                FROM comments WHERE id = ?
-            `).get(commentId);
+            const result = await db.query(
+                `INSERT INTO comments
+         (id, board_id, object_id, author, content)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING id, board_id, object_id, author, content, created_at`,
+                [
+                    commentId,
+                    boardId,
+                    object_id || null,
+                    commentAuthor,
+                    content.trim(),
+                ]
+            );
 
             res.status(201).json({
-                comment,
+                comment: result.rows[0],
                 message: 'Comment created successfully',
             });
         } catch (error) {
@@ -320,27 +374,31 @@ router.post(
     }
 );
 
-// DELETE a comment (owner/editor only)
+// DELETE a comment
 router.delete(
     '/:boardId/comments/:commentId',
     authenticateToken,
     authorizeRoles('owner', 'editor'),
-    (req, res) => {
+    async (req, res) => {
         try {
             const authReq = req as AuthRequest;
-            const { boardId, commentId } = req.params;
+            const boardId = String(req.params.boardId);
+            const commentId = String(req.params.commentId);
 
             if (authReq.user?.boardId !== boardId) {
-                res.status(403).json({ message: 'You do not have access to this board' });
+                res.status(403).json({
+                    message: 'You do not have access to this board',
+                });
                 return;
             }
 
-            const result = db.prepare(`
-                DELETE FROM comments
-                WHERE id = ? AND board_id = ?
-            `).run(commentId, boardId);
+            const result = await db.query(
+                `DELETE FROM comments
+         WHERE id = $1 AND board_id = $2`,
+                [commentId, boardId]
+            );
 
-            if (result.changes === 0) {
+            if (result.rowCount === 0) {
                 res.status(404).json({ message: 'Comment not found' });
                 return;
             }

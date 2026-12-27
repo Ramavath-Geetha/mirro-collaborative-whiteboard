@@ -1,54 +1,58 @@
 
-import Database from 'better-sqlite3';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { Pool } from 'pg';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const connectionString = process.env.DATABASE_URL;
 
-const dbPath = path.resolve(__dirname, '../../mirro.db');
+if (!connectionString) {
+  throw new Error('DATABASE_URL environment variable is required');
+}
 
-const db: InstanceType<typeof Database> = new Database(dbPath);
+const db = new Pool({
+  connectionString,
+  ssl: {
+    rejectUnauthorized: false,
+  },
+  max: 10,
+});
 
-db.pragma('foreign_keys = ON');
+export async function initializeDatabase() {
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS boards (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
 
-// Boards table
-db.exec(`
-  CREATE TABLE IF NOT EXISTS boards (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    created_at TEXT DEFAULT CURRENT_TIMESTAMP
-  );
-`);
+    CREATE TABLE IF NOT EXISTS objects (
+      id TEXT PRIMARY KEY,
+      board_id TEXT NOT NULL,
+      type TEXT NOT NULL,
+      data JSONB NOT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (board_id)
+        REFERENCES boards(id)
+        ON DELETE CASCADE
+    );
 
-// Board objects table
-db.exec(`
-  CREATE TABLE IF NOT EXISTS objects (
-    id TEXT PRIMARY KEY,
-    board_id TEXT NOT NULL,
-    type TEXT NOT NULL,
-    data TEXT NOT NULL,
-    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (board_id) REFERENCES boards(id) ON DELETE CASCADE
-  );
-`);
+    CREATE TABLE IF NOT EXISTS comments (
+      id TEXT PRIMARY KEY,
+      board_id TEXT NOT NULL,
+      object_id TEXT,
+      author TEXT NOT NULL,
+      content TEXT NOT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (board_id)
+        REFERENCES boards(id)
+        ON DELETE CASCADE,
+      FOREIGN KEY (object_id)
+        REFERENCES objects(id)
+        ON DELETE SET NULL
+    );
+  `);
 
-// Comments table
-db.exec(`
-  CREATE TABLE IF NOT EXISTS comments (
-    id TEXT PRIMARY KEY,
-    board_id TEXT NOT NULL,
-    object_id TEXT,
-    author TEXT NOT NULL,
-    content TEXT NOT NULL,
-    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (board_id) REFERENCES boards(id) ON DELETE CASCADE,
-    FOREIGN KEY (object_id) REFERENCES objects(id) ON DELETE SET NULL
-  );
-`);
-
-console.log('Mirro SQLite database connected!');
-console.log('Boards, objects and comments tables are ready!');
+  console.log('Mirro PostgreSQL database connected!');
+  console.log('Boards, objects and comments tables are ready!');
+}
 
 export default db;
