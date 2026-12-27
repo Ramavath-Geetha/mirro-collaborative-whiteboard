@@ -5,13 +5,15 @@
   "main": "dist/index.js",
   "scripts": {
     "dev": "tsx watch src/index.ts",
+    "dev:ws": "tsx watch src/websocket/index.ts",
     "build": "tsc",
-    "start": "node dist/index.js"
+    "start": "node dist/index.js",
+    "start:ws": "node dist/websocket/index.js"
   },
   "keywords": [],
-  "author": "",
+  "author": "Ramavath-Geetha",
   "license": "ISC",
-  "description": "",
+  "description": "Mirro real-time collaborative whiteboard backend",
   "dependencies": {
     "@hocuspocus/server": "^3.4.4",
     "better-sqlite3": "^12.11.1",

@@ -11,7 +11,7 @@ const JWT_SECRET =
     process.env.JWT_SECRET || 'mirro-development-secret-key';
 
 const yjsServer = new Server({
-    port: 1234,
+    port: Number(process.env.WS_PORT || process.env.PORT || 1234),
 
     async onAuthenticate({ token, documentName, connectionConfig }) {
         if (!token) {
@@ -36,7 +36,6 @@ const yjsServer = new Server({
                 throw new Error('Invalid user role');
             }
 
-            // Only owner and editor can modify the board
             connectionConfig.readOnly =
                 decoded.role === 'viewer' ||
                 decoded.role === 'commenter';
