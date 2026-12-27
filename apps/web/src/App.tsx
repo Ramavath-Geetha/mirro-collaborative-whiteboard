@@ -72,7 +72,9 @@ const STORAGE_NODES = 'mirro-nodes';
 const STORAGE_EDGES = 'mirro-edges';
 const STORAGE_SESSION = 'mirro-session';
 
-const API_BASE_URL = 'http://localhost:5000/api';
+// Production API URL with local development fallback
+const API_BASE_URL =
+  import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
 const initialNodes: StickyFlowNode[] = [
   {
@@ -565,7 +567,8 @@ function App() {
       );
 
       if (!response.ok) {
-        throw new Error('Failed to load comments');
+        const result = await response.json().catch(() => ({}));
+        throw new Error(result.message || 'Failed to load comments');
       }
 
       const result = await response.json();
