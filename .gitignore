@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+*.log
+apps/server/*.db
+apps/server/*.db-shm
+apps/server/*.db-wal
+apps/server/src/**/*.js
+apps/server/src/**/*.d.ts
+apps/server/src/**/*.js.map
+apps/server/src/**/*.d.ts.map
