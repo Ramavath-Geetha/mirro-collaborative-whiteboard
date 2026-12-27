@@ -2,7 +2,7 @@
 import * as Y from 'yjs';
 import { HocuspocusProvider } from '@hocuspocus/provider';
 
-const WEBSOCKET_URL = 'ws://localhost:1234';
+const WEBSOCKET_URL = import.meta.env.VITE_WS_URL || 'ws://localhost:1234';
 
 export interface CollaborationConnection {
     document: Y.Doc;
